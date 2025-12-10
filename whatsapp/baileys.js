@@ -1,46 +1,28 @@
-const { default: makeWASocket, DisconnectReason, useMultiFileAuthState, fetchLatestBaileysVersion } = require('baileys');
-const qrcode = require('qrcode');
+const { default: makeWASocket, useSingleFileAuthState } = require('baileys');
+const { state, saveState } = useSingleFileAuthState(process.env.SESSION_FILE_PATH);
+const QRCode = require('qrcode');
 
-let sock;
-let qrCodeDataUrl;
+let qrCodeData = null;
 
-async function startWhatsApp() {
-    const { state, saveCreds } = await useMultiFileAuthState('session');
-    const { version } = await fetchLatestBaileysVersion();
+const sock = makeWASocket({
+    auth: state,
+    printQRInTerminal: false
+});
 
-    sock = makeWASocket({
-        auth: state,
-        version,
-        printQRInTerminal: false
-    });
+sock.ev.on('creds.update', saveState);
 
-    sock.ev.on('connection.update', async (update) => {
-        const { connection, qr } = update;
+sock.ev.on('connection.update', async (update) => {
+    if (update.qr) {
+        qrCodeData = await QRCode.toDataURL(update.qr);
+        console.log("QR Code atualizado!");
+    }
+    if (update.connection === 'open') {
+        console.log("WhatsApp conectado!");
+        qrCodeData = null;
+    }
+});
 
-        if (qr) {
-            qrCodeDataUrl = await qrcode.toDataURL(qr); // Base64 para frontend
-        }
-
-        if (connection === 'close') {
-            const shouldReconnect = update.lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut;
-            if (shouldReconnect) startWhatsApp();
-        } else if (connection === 'open') {
-            console.log('WhatsApp conectado!');
-        }
-    });
-
-    sock.ev.on('creds.update', saveCreds);
-
-    return sock;
-}
-
-async function sendMessage(jid, message) {
-    if (!sock) sock = await startWhatsApp();
-    await sock.sendMessage(jid, { text: message });
-}
-
-function getQrCode() {
-    return qrCodeDataUrl;
-}
-
-module.exports = { startWhatsApp, getQrCode, sendMessage };
+module.exports = {
+    sock,
+    getQrCode: () => qrCodeData
+};
